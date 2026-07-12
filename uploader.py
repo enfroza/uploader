@@ -200,75 +200,64 @@ def get_clean_caption(original_text: str, url: str) -> str:
 
 @client.on(events.NewMessage(from_users="me"))
 async def handle_upload_request(event):
-    """Main handler - triggered when YOU send a message containing a URL."""
+    """Main handler - with better channel handling"""
     message = event.message
     text = message.text or ""
     
     urls = URL_REGEX.findall(text)
     if not urls:
-        return  # ignore messages without URL
+        return
     
     url = urls[0]
-    
-    status_msg = await event.reply("⏳ <b>Horny X Uploader</b>\n\nProcessing link... Please wait.")
+    status_msg = await event.reply("⏳ <b>Horny X Uploader</b>\n\nProcessing link...")
     
     temp_dir = Path(tempfile.mkdtemp(prefix="hornyx_"))
     input_path = temp_dir / "original_video.mp4"
     output_path = temp_dir / "watermarked_hornyx.mp4"
     
     try:
-        # 1. Convert webpage link → direct video URL (using yt-dlp if needed)
-        await status_msg.edit("🔍 <b>Extracting video link...</b>\n(Direct link or yt-dlp)")
+        # === Force resolve the channel (this usually fixes the error) ===
+        try:
+            entity = await client.get_entity(CHANNEL)
+            print(f"[CHANNEL] Successfully resolved: {getattr(entity, 'title', CHANNEL)}")
+        except Exception as resolve_err:
+            await status_msg.edit(
+                f"❌ Cannot find/access channel {CHANNEL}\n"
+                f"Make sure your account is **Administrator** in the channel and try again."
+            )
+            print(f"[RESOLVE ERROR] {resolve_err}")
+            return
+        
+        # 1. Extract direct video URL (yt-dlp)
+        await status_msg.edit("🔍 Extracting video from link...")
         direct_url = await get_direct_video_url(url)
         
-        # 2. Download the (possibly extracted) direct video
-        await status_msg.edit("📥 <b>Downloading video...</b>\nThis may take a while for large files.")
+        # 2. Download
+        await status_msg.edit("📥 Downloading video (this may take time)...")
         await download_video(direct_url, input_path)
         
-        # 2. Watermark
-        await status_msg.edit("🎨 <b>Adding HORNY X watermark...</b>\nBrand protection + luxury touch.")
+        # 3. Add watermark
+        await status_msg.edit("🎨 Adding HORNY X watermark...")
         add_watermark_ffmpeg(input_path, output_path)
         
-        # 3. Upload to channel
-        await status_msg.edit("📤 <b>Uploading to your channel...</b>\nLarge files can take several minutes.")
-        
-        caption = get_clean_caption(text, url)
-        
-        # Upload with progress (simple version)
+        # 4. Upload to channel
+        await status_msg.edit("📤 Uploading to your channel...")
         await client.send_file(
-            CHANNEL,
+            entity,
             file=output_path,
-            caption=caption,
-            supports_streaming=True,
-            force_document=False,
-            attributes=[DocumentAttributeVideo(
-                duration=0,  # let Telegram detect
-                w=0,
-                h=0,
-                round_message=False
-            )]
+            caption=get_clean_caption(text, url),
+            supports_streaming=True
         )
         
-        await status_msg.edit(
-            "✅ <b>Successfully uploaded!</b>\n\n"
-            f"Watermarked with <b>{WATERMARK_TEXT}</b>\n"
-            "Posted to your content channel."
-        )
-        
-        print(f"[SUCCESS] Video uploaded to {CHANNEL}")
+        await status_msg.edit("✅ Video uploaded successfully with watermark!")
         
     except Exception as e:
         error_text = str(e)[:300]
-        print(f"[ERROR] {error_text}")
-        await status_msg.edit(f"❌ <b>Error occurred:</b>\n<code>{error_text}</code>\n\nCheck terminal logs for details.")
-    
+        await status_msg.edit(f"❌ Error occurred:\n<code>{error_text}</code>")
+        print(f"[ERROR] {e}")
+        
     finally:
-        # Always cleanup temp files
-        try:
-            shutil.rmtree(temp_dir)
-            print("[CLEANUP] Temporary files removed.")
-        except Exception as cleanup_err:
-            print(f"[CLEANUP WARNING] {cleanup_err}")
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 async def main():
